@@ -28,15 +28,20 @@ class Telemetry(private val context: Context, private val store: SecureStore) {
  }
  fun resetCollection()=synchronized(guard){val s=state();val now=System.currentTimeMillis();s.put("usageCursor",now).put("callCursor",now).put("active","");store.put("telemetry",s.toString())}
  private fun state()=JSONObject(store.get("telemetry") ?: "{}")
+ fun pendingCount():Int=synchronized(guard){state().optJSONArray("queue")?.length() ?: 0}
  private fun queue(s:JSONObject):JSONArray=s.optJSONArray("queue") ?: JSONArray().also { s.put("queue",it) }
- private fun append(s:JSONObject,kind:String,time:Long,payload:JSONObject,id:String=UUID.randomUUID().toString()) {
+ private fun append(s:JSONObject,kind:String,time:Long,payload:JSONObject,id:String=UUID.randomUUID().toString()):String {
   val event=JSONObject().put("eventId",id).put("kind",kind).put("capturedAt",time).put("payload",payload)
-  val q=queue(s);if(!TelemetryRules.hasRoom(q.length())){dropped(s,"OUTBOX_FULL",event);return};q.put(event)
+  if(kind=="location")event.put("requiresFine",permission(Manifest.permission.ACCESS_FINE_LOCATION))
+  val q=queue(s);if(!TelemetryRules.hasRoom(q.length())){dropped(s,"OUTBOX_FULL",event);receipt(s,id,"dropped");return id};q.put(event);return id
  }
- fun location(lat:Double,lng:Double,accuracy:Float,time:Long) = synchronized(guard) {
-  if(!sharing())return@synchronized
-  val s=state();append(s,"location",time,JSONObject().put("lat",lat).put("lng",lng).put("accuracy",accuracy));store.put("telemetry",s.toString())
+ fun location(lat:Double,lng:Double,accuracy:Float,time:Long):String? = synchronized(guard) {
+  if(!sharing())return@synchronized null
+  val s=state();val id=append(s,"location",time,JSONObject().put("lat",lat).put("lng",lng).put("accuracy",accuracy));store.put("telemetry",s.toString());id
  }
+ private fun receipt(s:JSONObject,id:String,status:String){val receipts=s.optJSONObject("receipts") ?: JSONObject().also{s.put("receipts",it)};receipts.put(id,status);while(receipts.length()>200)receipts.remove(receipts.keys().next())}
+ fun delivery(id:String):String=synchronized(guard){state().optJSONObject("receipts")?.optString(id)?.takeIf{it.isNotEmpty()} ?: "queued"}
+ private fun uploadAllowed(event:JSONObject)=ChildRules.mayUpload(event.optString("kind"),usageAllowed(),permission(Manifest.permission.READ_CALL_LOG),permission(Manifest.permission.ACCESS_FINE_LOCATION),permission(Manifest.permission.ACCESS_COARSE_LOCATION),event.optBoolean("requiresFine",true))
  fun collect(policy:JSONObject) = synchronized(guard) {
   if(!sharing())return@synchronized
   val s=state();val now=System.currentTimeMillis(); val zone=try { ZoneId.of(policy.optString("timezone","Asia/Ho_Chi_Minh")) } catch(_:Exception){ZoneId.of("Asia/Ho_Chi_Minh")}
@@ -47,12 +52,12 @@ class Telemetry(private val context: Context, private val store: SecureStore) {
     if(active.isNotEmpty() && active!=context.packageName && until>segment) {
      var start=segment
      while(start<until) {
-      val local=Instant.ofEpochMilli(start).atZone(zone);val end=minOf(until,local.toLocalDate().plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli())
+      val local=Instant.ofEpochMilli(start).atZone(zone);val end=minOf(until,ChildRules.nextUsageBoundary(start,zone.id))
       val minutes=PolicyRules.delta(start,end)/60000.0
       val payload=JSONObject().put("packageId",active).put("minutes",minutes)
       if(local.hour>=22 || local.hour<7) payload.put("nightMinutes",minutes)
       val eventId=java.security.MessageDigest.getInstance("SHA-256").digest("usage:$active:$start:$end".toByteArray()).joinToString(""){"%02x".format(it)}
-      append(s,"usage",end,payload,eventId)
+      append(s,"usage",end-1,payload,eventId)
       val ledger=s.optJSONObject("ledger") ?: JSONObject().also{s.put("ledger",it)}
       val day=local.toLocalDate().toString();val totals=ledger.optJSONObject(day) ?: JSONObject().also{ledger.put(day,it)}
       totals.put(active,PolicyRules.addMinutes(totals.optDouble(active),minutes));start=end
@@ -104,17 +109,20 @@ class Telemetry(private val context: Context, private val store: SecureStore) {
   val s=state();val q=queue(s);val valid=JSONArray();val now=System.currentTimeMillis()
   for(i in 0 until q.length()) {
    val event=q.optJSONObject(i);val reason=if(event==null)"INVALID_EVENT" else problem(event,now)
-   if(reason==null)valid.put(event) else dropped(s,reason,event)
+   if(reason==null)valid.put(event) else {dropped(s,reason,event);event?.optString("eventId")?.let{receipt(s,it,"dropped")}}
   }
   s.put("queue",valid);store.put("telemetry",s.toString())
  }
  private fun remove(ids:Set<String>,reason:String?=null)=synchronized(guard) {
   val s=state();val q=queue(s);val remaining=JSONArray()
-  for(i in 0 until q.length()) {val event=q.getJSONObject(i);if(ids.contains(event.getString("eventId"))){if(reason!=null)dropped(s,reason,event)}else remaining.put(event)}
+  for(i in 0 until q.length()) {val event=q.getJSONObject(i);if(ids.contains(event.getString("eventId"))){receipt(s,event.getString("eventId"),if(reason==null)"accepted" else "dropped");if(reason!=null)dropped(s,reason,event)}else remaining.put(event)}
   s.put("queue",remaining);store.put("telemetry",s.toString())
  }
  private fun sendBatch(api:DeviceApi,batch:JSONArray) {
   if(!sharing() || batch.length()==0)return
+  val permitted=JSONArray();for(i in 0 until batch.length())if(uploadAllowed(batch.getJSONObject(i)))permitted.put(batch.getJSONObject(i))
+  if(permitted.length()==0)return
+  if(permitted.length()!=batch.length()){sendBatch(api,permitted);return}
   try {
    // Only explicit accepted IDs may leave the outbox; partial receipts retain the rest.
    val receipt=JSONObject(api.request("device/events",JSONObject().put("events",batch)))
@@ -135,7 +143,7 @@ class Telemetry(private val context: Context, private val store: SecureStore) {
   // Bounded work per sync; a full queue can always make progress before collection.
   repeat(5){
    if(!sharing())return
-   val batch=synchronized(guard){val q=queue(state());JSONArray().also{b->for(i in 0 until minOf(q.length(),20))b.put(q.getJSONObject(i))}}
+   val batch=synchronized(guard){val q=queue(state());JSONArray().also{b->for(i in 0 until q.length()){val event=q.getJSONObject(i);if(b.length()<20&&uploadAllowed(event))b.put(event)}}}
    if(batch.length()==0)return
    sendBatch(api,batch)
   }

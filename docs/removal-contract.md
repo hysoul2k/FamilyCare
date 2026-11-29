@@ -2,7 +2,7 @@
 
 ## Phạm vi và điều kiện OS
 
-Phía quản lý đã có API và giao diện duyệt, không đồng nghĩa app trẻ hiện có đã chống gỡ. App trẻ do bạn cùng nhóm phát triển phải thực thi bằng API hệ điều hành và báo kết quả thật.
+Phía quản lý có API/giao diện duyệt; app Android trẻ 0.2.0 đã tích hợp xin gỡ và thực thi bằng API hệ điều hành khi có quyền owner phù hợp. Cài APK thường chưa có chống gỡ. Chưa nghiệm thu việc giải phóng owner/chống gỡ trên thiết bị quản lý thực tế; không suy ra đã chống gỡ chỉ vì backend nhận heartbeat.
 
 - Android: `DevicePolicyManager.setUninstallBlocked` cần device/profile owner hoặc quyền/delegation phù hợp. Cài APK thông thường hay chỉ cấp Device Admin để khóa màn hình không tự cấp quyền này. Profile owner chỉ quản lý profile tương ứng.
 - iOS: Family Controls ở chế độ trẻ được phụ huynh cùng Family Sharing cấp quyền có thể bảo vệ app parental-control khỏi bị trẻ xóa. Không đánh đồng với individual authorization hoặc web app thêm vào màn hình chính. Native client cần entitlement và luồng guardian authorization phù hợp.
@@ -60,6 +60,8 @@ Timestamp ví dụ chỉ minh họa; lệnh thật có hạn 10 phút. Retry quy
 6. OS từ chối thì gửi `{status:"failed",errorCode:"OS_DENIED"}`; credential được giữ, trạng thái chưa được coi đã giải phóng.
 
 Chỉ thiết bị khớp lệnh được báo kết quả; applied trước ACK bị từ chối. Lệnh hết hạn không được giải phóng credential. Không tự tắt chống gỡ chỉ vì user logout, dừng chia sẻ, không có mạng hoặc một yêu cầu chưa được duyệt. Dừng thu thập dữ liệu phải được xử lý riêng, không dùng chống gỡ để lén thu dữ liệu khi chia sẻ đã dừng.
+
+Android 0.2.0 yêu cầu ACK thực tế có serverTime, lưu tiến trình trước khi tác động OS, dọn suspension, tắt uninstall block và giải phóng owner của chính app theo phê duyệt. OS còn chặn, còn active admin/owner hoặc từ chối giải phóng thì báo failed và cần quản trị viên xử lý. Kết quả chờ có hạn; lệnh hết hạn được lưu vào trạng thái phục hồi rồi dừng thực thi, không khóa mọi đồng bộ sau đó. API unpair từ chối thiết bị đã bật yêu cầu chống gỡ hoặc đang có phê duyệt gỡ chưa hoàn tất.
 
 Nếu OS đã tắt bảo vệ nhưng chưa gửi được kết quả vì mất mạng, client cần lưu kết quả và giải thích trạng thái chờ, thử báo lại trong thời hạn. Sau khi lệnh hết hạn, không tự giả lập applied; cần quy trình phụ huynh xác minh/cấp lại hoặc xử lý thủ công. Luồng khôi phục và xử lý thiết bị offline cần được nghiệm thu trước sử dụng thực tế.
 

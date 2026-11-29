@@ -1,5 +1,26 @@
 # Family Care Android
 
+## Bản app trẻ 0.2.0 — 23/11/2026
+
+Tải APK trẻ tại `/install` hoặc `/downloads/family-care-child-debug.apk` (Android 8+). Giao diện native bốn mục: Trang chủ, Quy tắc, Trợ giúp, Cài đặt. Bản này có ghép mã, cấp quyền, bật/dừng chia sẻ, vị trí có thời gian/sai số và nhãn mô phỏng trên emulator, usage theo app, xem lịch/hạn mức, xin 5/15/30 phút và lịch sử, SOS, quay số ba mẹ, xin gỡ và xử lý lệnh quản lý theo khả năng OS. Không cần tài khoản ba mẹ trong app trẻ.
+
+Mạng lỗi giữ ID yêu cầu/kết quả lệnh; không thực thi lại lệnh khóa chỉ vì mất response. Quyền vừa bị thu hồi ngăn gửi hàng đợi thuộc loại dữ liệu đó. Thu hồi credential dọn dữ liệu gia đình trước khi cho ghép lại; chỉ giữ trạng thái cần phục hồi quản lý OS. Sau khi bật chống gỡ trên máy owner, chỉ phê duyệt gỡ mới giải phóng quản lý của chính app; không dùng gỡ ghép để vượt phê duyệt.
+
+Xem kết quả và giới hạn thực tế tại [bàn giao app trẻ](../docs/child-delivery-2026-11-23.md). File `VALIDATION.md` bên dưới ghi các bản kiểm thử lịch sử, không thay thế kết quả bản 0.2.0.
+
+Kiểm thử bản này:
+
+```powershell
+./test-core.ps1
+./gradlew.bat :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug
+# Từ thư mục family-care, sau khi cài app APK + AndroidTest APK trên emulator dùng riêng:
+node scripts/test-child-native.mjs
+# Server local 5173 đang chạy; bài test tự tạo/xóa gia đình kiểm thử:
+node scripts/test-child-live.mjs
+```
+
+`test-child-native` dùng server lỗi độc lập cổng 5199, không ghi sự kiện giả vào Family Care. `test-child-live` chỉ dùng emulator chưa ghép tài khoản, tự cấp quyền cần kiểm thử, đặt tọa độ mô phỏng và dùng Settings để tạo usage thật từ OS. Không chạy vào điện thoại đang dùng dữ liệu thật. Hai test APK không được phân phối cùng bản app tải về.
+
 Hai ứng dụng kết nối backend thật, không sinh sự kiện giả:
 
 - `app`: `vn.familycare.child`, Family Care · Con.

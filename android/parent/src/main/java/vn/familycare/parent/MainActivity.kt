@@ -85,7 +85,8 @@ class MainActivity : Activity() {
     if(pickerPending) { callback.onReceiveValue(null); return true }
     if(!ManagerServerPolicy.isManagerNavigation(origin,v.url ?: "")) { callback.onReceiveValue(null); return true }
     fileCallback = callback; pickerPending = true
-    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type = "*/*"; putExtra(Intent.EXTRA_MIME_TYPES,arrayOf("text/plain","application/json")); putExtra(Intent.EXTRA_ALLOW_MULTIPLE,false) }
+    val mimeTypes = ManagerFilePolicy.mimeTypes(params.acceptTypes)
+    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type = if(mimeTypes[0].startsWith("image/")) "image/*" else "*/*"; putExtra(Intent.EXTRA_MIME_TYPES,mimeTypes); putExtra(Intent.EXTRA_ALLOW_MULTIPLE,false) }
     try { startActivityForResult(intent,FILE_REQUEST) } catch (_: Exception) { pickerPending = false; cancelPicker() }
     return true
    }

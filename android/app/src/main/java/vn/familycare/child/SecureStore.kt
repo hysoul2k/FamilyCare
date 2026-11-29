@@ -31,7 +31,11 @@ class SecureStore(context: Context) {
             val bytes = Base64.decode(encoded, Base64.NO_WRAP)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes.copyOfRange(0, 12))) }
             String(cipher.doFinal(bytes.copyOfRange(12, bytes.size)), Charsets.UTF_8)
-        } catch (_: Exception) { clear(); null }
+        } catch (_: Exception) {
+            // Retain OS management recovery state if the encryption key was invalidated.
+            prefs.edit().remove("token").putString("sharing","false").putString("recoveryRequired","true").commit()
+            null
+        }
     }
     fun put(key: String, value: String) { check(prefs.edit().putString(key, value).commit()) { "Không thể lưu dữ liệu thiết bị" } }
     fun get(key: String): String? = prefs.getString(key, null)

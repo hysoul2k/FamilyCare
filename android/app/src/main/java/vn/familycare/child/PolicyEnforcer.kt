@@ -22,6 +22,22 @@ class PolicyEnforcer(private val context:Context,private val store:SecureStore) 
    context.packageManager.queryIntentActivities(intent,0).forEach{set.add(it.activityInfo.packageName)}
   };return set
  }
+ private fun controlTargets(policy:JSONObject)=strings(policy.optJSONArray("blockedPackages"))+(policy.optJSONObject("appLimits") ?: JSONObject()).keys().asSequence().toSet()
+ fun stateReport(policy:JSONObject,includeInstalled:Boolean):JSONObject {
+  val mode=when{manager.isDeviceOwnerApp(context.packageName)->"device_owner";manager.isProfileOwnerApp(context.packageName)->"profile_owner";else->"none"}
+  val sharing=includeInstalled&&Telemetry(context,store).sharing()
+  val known=ChildRules.controlReportPackages(controlTargets(policy),strings(JSONArray(store.get("managedAppKeys") ?: "[]")),if(sharing)installed().map{it.first}.toSet() else emptySet(),sharing).take(1000)
+  val protected=protectedPackages(policy);val states=JSONArray()
+  for(pkg in known){
+   val state=if(mode=="none")"unknown" else try{
+    context.packageManager.getApplicationInfo(pkg,0)
+    if(manager.isPackageSuspended(admin,pkg))"blocked" else "allowed"
+   }catch(_:android.content.pm.PackageManager.NameNotFoundException){"not_installed"}catch(_:SecurityException){"unknown"}
+   states.put(JSONObject().put("packageId",pkg).put("state",state).put("protected",protected.contains(pkg)))
+  }
+  return JSONObject().put("managementMode",mode).put("appStatePolicyVersion",policy.optInt("version",0)).put("appStates",states).put("protectedPackages",JSONArray(known.filter{protected.contains(it)}))
+ }
+ fun rememberTargets(policy:JSONObject){store.put("managedAppKeys",JSONArray(controlTargets(policy).toList()).toString())}
  fun apply(policy:JSONObject) {
   check(supported()){ "MANAGED_DEVICE_REQUIRED" }
   check(Telemetry(context,store).usageAllowed()){ "USAGE_PERMISSION_REQUIRED" }

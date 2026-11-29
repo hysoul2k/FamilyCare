@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import "./professional.css";
 
 export const metadata: Metadata = {
   title: "Family Care — Quản lý trẻ em",

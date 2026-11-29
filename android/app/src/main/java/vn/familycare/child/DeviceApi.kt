@@ -5,10 +5,10 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URI
 class DeviceRevokedException: IllegalStateException("Credential thiết bị đã bị thu hồi; chia sẻ đã dừng.")
-class DeviceHttpException(val status:Int):IllegalStateException("Backend trả lỗi $status. Không coi thao tác là thành công.")
+class DeviceHttpException(val status:Int,message:String="Máy chủ trả lỗi $status. Hãy thử lại."):IllegalStateException(message)
 
-class DeviceApi(private val baseUrl: String, private val token: String? = null) {
-    init { val uri=URI(baseUrl); require(uri.scheme == "https" || (BuildConfig.DEBUG && uri.scheme == "http")) { "Backend phải dùng HTTPS (HTTP chỉ dành cho APK debug LAN)." }; require(uri.host != null && uri.userInfo == null && uri.query == null && uri.fragment == null) { "Địa chỉ backend không hợp lệ." } }
+class DeviceApi(baseUrl: String, private val token: String? = null) {
+    private val baseUrl=ChildRules.serverUrl(baseUrl,BuildConfig.DEBUG)
     fun request(path: String, body: JSONObject? = null): String {
         val connection = URI(baseUrl.trimEnd('/') + "/api/" + path).toURL().openConnection() as HttpURLConnection
         try {
@@ -24,8 +24,9 @@ class DeviceApi(private val baseUrl: String, private val token: String? = null) 
             }
             val status = connection.responseCode
             if (status !in 200..299) {
-                if (status == 401 || status == 403) throw DeviceRevokedException()
-                throw DeviceHttpException(status)
+                if (status == 401 && token!=null) throw DeviceRevokedException()
+                val message=try { JSONObject(connection.errorStream?.bufferedReader()?.use { it.readText().take(8192) } ?: "{}").optString("message","Máy chủ trả lỗi $status") } catch(_:Exception){"Máy chủ trả lỗi $status"}
+                throw DeviceHttpException(status,message)
             }
             return connection.inputStream.bufferedReader().use { it.readText() }
         } finally { connection.disconnect() }

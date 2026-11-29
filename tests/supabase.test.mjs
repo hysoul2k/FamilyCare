@@ -42,6 +42,16 @@ async function household(t){const context=await database(t),api=createApi(contex
  return {...context,api,owner,child};
 }
 
+test('Supabase live revision is shared across API instances and changes after child SOS',async t=>{
+ const s=await household(t);
+ const before=await s.owner('revision');assert.equal(before.status,200);assert.match(before.body.revision,/^[a-f0-9]{64}$/);
+ const pair=(await s.owner('pairing',{childId:s.child.id})).body;
+ const device=(await s.owner('device/enroll',{code:pair.code,name:'Live Supabase device'})).body;
+ const freshApi=createApi(s.db,{dataKey:'ab'.repeat(32)}),childClient=client(freshApi);
+ assert.equal((await childClient('device/sos',{message:'Private cross-worker SOS'},'POST',device.token)).status,201);
+ const after=await s.owner('revision');assert.notEqual(after.body.revision,before.body.revision);assert.ok(!JSON.stringify(after.body).includes('Private'));
+});
+
 test('Supabase transaction rolls back, binds hostile text and protects SQL RPC/table access',async t=>{
  const {db,pg,requests}=await database(t);const s=new Store(db);
  await s.run('INSERT INTO accounts VALUES(?,?,?,?,?)',['owner','owner@example.test','Owner','test-hash',Date.now()]);

@@ -13,6 +13,7 @@ class ChildInstrumentation:Instrumentation() {
  private fun verify(value:Boolean,why:String){assertions++;check(value){why}}
  override fun onCreate(arguments:Bundle?){super.onCreate(arguments);args=arguments ?: Bundle();start()}
  override fun onStart(){
+  if(args.getString("suite")=="permissions"){runPermissionSuite(this,args);return}
   if(args.getString("suite")=="live"){runLiveSuite(this,args);return}
   if(args.getString("suite")=="cleanup"){
    Thread{try{

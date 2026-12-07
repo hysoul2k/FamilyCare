@@ -1,4 +1,4 @@
-﻿package vn.familycare.child
+package vn.familycare.child
 
 import android.Manifest
 import android.app.*
@@ -20,8 +20,12 @@ import org.json.JSONObject
 import java.text.DateFormat
 import java.util.Date
 import java.util.concurrent.Executors
+import vn.familycare.ui.CareUi
+import vn.familycare.ui.CareIcon
+import vn.familycare.ui.CareRing
 
 class MainActivity:Activity() {
+ private val ui by lazy { CareUi(this,Color.rgb(0,128,113)) }
  private lateinit var store:SecureStore
  private lateinit var content:LinearLayout
  private val handler=Handler(Looper.getMainLooper())
@@ -31,15 +35,18 @@ class MainActivity:Activity() {
  private var tab=0
  private var busy=false
  private var operationVersion=0L
- private var notificationGeneration=0L
+ private var resumed=false
  private var presentation=""
  private var notice=""
  private var message:TextView?=null
- private val green=Color.rgb(51,103,77)
- private val ink=Color.rgb(32,48,42)
- private val muted=Color.rgb(94,111,102)
+ private var scrollView:ScrollView?=null
+ private var renderedTab=-1
+ private val scrollPositions=mutableMapOf<Int,Int>()
+ private val green=Color.rgb(0,128,113)
+ private val ink=CareUi.INK
+ private val muted=CareUi.MUTED
  private val pulse=object:Runnable{override fun run(){if(busy!=ChildWork.busy||operationVersion!=ChildWork.version){busy=ChildWork.busy;operationVersion=ChildWork.version;notice=ChildWork.result;render()}else if(presentation!=uiState())render() else live.forEach{it()};handler.postDelayed(this,750)}}
- private fun uiState()="${paired()}:${store.get("sharing")}:${SyncService.running}"
+ private fun uiState()="${paired()}:${store.get("sharing")}:${SyncService.running}:${AndroidPermissionSnapshot.read(this,store)}:${policy().optInt("version")}"
  private fun dp(value:Int)=(value*resources.displayMetrics.density).toInt()
  private fun paired()=store.token()!=null
  private fun policy()=JSONObject(store.get("policy") ?: "{}")
@@ -49,34 +56,25 @@ class MainActivity:Activity() {
   super.onCreate(savedInstanceState);store=SecureStore(this)
   tab=savedInstanceState?.getInt("tab") ?: 0
   savedInstanceState?.getBundle("drafts")?.let{b->b.keySet().forEach{k->drafts[k]=b.getString(k) ?: ""}}
-  window.statusBarColor=Color.rgb(245,248,243);window.navigationBarColor=Color.rgb(245,248,243)
+  window.statusBarColor=CareUi.BG;window.navigationBarColor=Color.WHITE
   window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
  }
- override fun onResume(){super.onResume();busy=ChildWork.busy;if(operationVersion!=ChildWork.version){operationVersion=ChildWork.version;notice=ChildWork.result};if(!busy&&!SyncService.running&&store.get("sharing")=="true"){store.put("sharing","false");notice="Dịch vụ đã dừng. Con có thể bật lại chia sẻ khi sẵn sàng."};render();handler.removeCallbacks(pulse);handler.post(pulse)}
- override fun onPause(){handler.removeCallbacks(pulse);super.onPause()}
+ override fun onResume(){super.onResume();resumed=true;busy=ChildWork.busy;if(operationVersion!=ChildWork.version){operationVersion=ChildWork.version;notice=ChildWork.result};refreshManagedSession();render();handler.removeCallbacks(pulse);handler.post(pulse)}
+ override fun onPause(){resumed=false;handler.removeCallbacks(pulse);super.onPause()}
  override fun onSaveInstanceState(outState:Bundle){outState.putInt("tab",tab);outState.putBundle("drafts",Bundle().apply{drafts.forEach{(k,v)->putString(k,v)}});super.onSaveInstanceState(outState)}
  override fun onDestroy(){handler.removeCallbacks(pulse);super.onDestroy()}
- private fun text(parent:LinearLayout,value:String,size:Float=15f,color:Int=ink,bold:Boolean=false):TextView=TextView(this).apply{text=value;textSize=size;setTextColor(color);if(bold)setTypeface(null,Typeface.BOLD);setPadding(0,dp(5),0,dp(5));parent.addView(this)}
+ private fun text(parent:LinearLayout,value:String,size:Float=15f,color:Int=ink,bold:Boolean=false):TextView=ui.text(parent,value,size,color,bold)
  private fun liveText(parent:LinearLayout,value:()->String,size:Float=15f,color:Int=muted){val view=text(parent,value(),size,color);live.add{view.text=value()}}
  private fun card(title:String,body:LinearLayout.()->Unit){
-  val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(14),dp(18),dp(16));background=shape(Color.WHITE);elevation=dp(1).toFloat()}
-  content.addView(box,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(14)})
-  text(box,title,19f,ink,true);box.body()
+  ui.card(content){text(this,title,17f,ink,true);ui.space(this,6);body()}
  }
- private fun button(parent:LinearLayout,label:String,primary:Boolean=false,enabled:Boolean=true,always:Boolean=false,action:()->Unit):Button=Button(this).apply{
-  text=label;isAllCaps=false;textSize=14f;minHeight=dp(48);setPadding(dp(12),dp(8),dp(12),dp(8));setTextColor(if(primary)Color.WHITE else green);background=shape(if(primary)green else Color.rgb(234,242,234),12)
-  isEnabled=enabled&&(!busy||always);alpha=if(isEnabled)1f else .45f
-  parent.addView(this,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(9)})
-  if(enabled&&!always)buttons.add(this)
-  setOnClickListener{try{action()}catch(e:Exception){show(e.message ?: "Không thực hiện được thao tác.")}}
- }
+ private fun button(parent:LinearLayout,label:String,primary:Boolean=false,enabled:Boolean=true,always:Boolean=false,action:()->Unit):Button=ui.button(parent,label,primary,enabled&&(!busy||always)){
+  try{action()}catch(e:Exception){show(e.message ?: "Không thực hiện được thao tác.")}
+ }.also{if(enabled&&!always)buttons.add(it)}
  private fun input(parent:LinearLayout,key:String,label:String,type:Int=InputType.TYPE_CLASS_TEXT,initial:String=""):EditText {
-  text(parent,label,13f,muted,true)
-  return EditText(this).apply{
-   hint=label;textSize=16f;setTextColor(ink);inputType=type;isSingleLine=true;setPadding(dp(8),dp(8),dp(8),dp(8));setText(drafts[key] ?: initial)
+  return ui.field(parent,label,drafts[key] ?: initial,type).apply{
    filters=arrayOf(InputFilter.LengthFilter(if(key=="server")500 else if(key=="code")200 else 500))
    addTextChangedListener(object:TextWatcher{override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){};override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){drafts[key]=s.toString()};override fun afterTextChanged(s:Editable?){}})
-   parent.addView(this,LinearLayout.LayoutParams(-1,dp(52)))
   }
  }
  private fun show(value:String){notice=value;message?.text=value;Toast.makeText(this,value,Toast.LENGTH_LONG).show()}
@@ -87,72 +85,90 @@ class MainActivity:Activity() {
  }
  private fun render(){
   if(!::store.isInitialized)return
+  scrollView?.let{scrollPositions[renderedTab]=it.scrollY}
+  renderedTab=if(paired())tab else -1
   presentation=uiState()
   live.clear();buttons.clear()
-  val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(14),dp(18),0);setBackgroundColor(Color.rgb(245,248,243))}
-  root.setOnApplyWindowInsetsListener{view,insets->view.setPadding(dp(18),dp(14)+insets.systemWindowInsetTop,dp(18),insets.systemWindowInsetBottom);insets}
+  val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(CareUi.BG)}
+  root.setOnApplyWindowInsetsListener{view,insets->view.setPadding(insets.systemWindowInsetLeft,insets.systemWindowInsetTop,insets.systemWindowInsetRight,insets.systemWindowInsetBottom);insets}
   val header=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
-  text(header,"familycare · con",14f,green,true);text(header,if(paired())listOf("Ngày mới cùng con","Quy tắc của gia đình","Ba mẹ luôn ở đây","Thiết bị của con")[tab] else "Kết nối với gia đình",25f,ink,true)
+  header.setPadding(dp(22),dp(18),dp(22),dp(8))
+  val brand=ui.row();val brandText=ui.column();ui.eyebrow(brandText,"FAMILYCARE  /  CON");text(brandText,if(paired())listOf("Ngày mới cùng con","Quy tắc của gia đình","Ba mẹ luôn ở đây","Thiết bị của con")[tab] else "Chào con, làm quen nhé!",23f,ink,true)
+  brand.addView(brandText,LinearLayout.LayoutParams(0,-2,1f));brand.addView(CareIcon(this,"heart",green).apply{background=ui.shape(CareUi.MINT,16);setPadding(dp(12),dp(12),dp(12),dp(12))},LinearLayout.LayoutParams(dp(48),dp(48)));header.addView(brand)
   root.addView(header)
   message=text(root,if(busy)"Đang xử lý…" else if(notice.isNotEmpty())notice else store.get("status") ?: "Cùng ba mẹ thiết lập để bắt đầu.",13f,green)
-  if(busy&&paired())button(root,"Dừng chia sẻ / hủy yêu cầu bật",always=true){stopSharing();render()}
+  message?.setPadding(dp(22),dp(4),dp(22),dp(8))
   val scroll=ScrollView(this).apply{isFillViewport=true}
-  content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(0,dp(10),0,dp(12))};scroll.addView(content);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+  scrollView=scroll
+  content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(22),dp(10),dp(22),dp(18))};scroll.addView(content);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
   if(!paired())pairing() else {
    when(tab){0->home();1->rules();2->help();else->settings()}
-   val nav=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;setPadding(0,dp(8),0,dp(12))}
-   listOf("Trang chủ","Quy tắc","Trợ giúp","Cài đặt").forEachIndexed{i,label->
-    nav.addView(Button(this).apply{text=label;isAllCaps=false;textSize=12f;setTextColor(if(tab==i)Color.WHITE else green);background=shape(if(tab==i)green else Color.TRANSPARENT,12);setOnClickListener{tab=i;notice="";render()}},LinearLayout.LayoutParams(0,dp(52),1f))
-   };root.addView(nav)
+   root.addView(ui.navigation(listOf("Hôm nay","Quy tắc","Gia đình","Thiết bị"),listOf("home","book","heart","device"),tab){tab=it;notice="";render()})
   }
   setContentView(root)
+  val offset=scrollPositions[renderedTab]?:0
+  if(offset>0)scroll.post{scroll.scrollTo(0,offset)}
  }
  private fun pairing(){
+  ui.hero(content,"MỘT KẾT NỐI · NHIỀU YÊU THƯƠNG","Thế giới số nhỏ.\nGia đình luôn bên.","Cùng ba mẹ tạo những thói quen tốt. Mỗi ngày, một chút trưởng thành.","heart")
   card("Chào con!"){
-   text(this,"App này kết nối điện thoại của con với gia đình. Con biết dữ liệu nào đang được chia sẻ và có thể dừng chia sẻ. Vị trí và nhật ký cuộc gọi là quyền riêng, không bắt buộc.",15f,muted)
+   text(this,"Điện thoại được ba mẹ quản lý sau khi ghép. Ba mẹ quyết định quy tắc và chế độ chia sẻ. Vị trí, thời gian sử dụng và nhật ký gọi vẫn cần cấp từng quyền Android; app luôn hiển thị trạng thái quản lý.",15f,muted)
    if(!store.get("status").isNullOrEmpty())text(this,store.get("status")!!,14f,green)
    if(store.get("recoveryRequired")=="true")text(this,"Thiết bị còn trạng thái quản lý cần ba mẹ hoặc quản trị viên kiểm tra trước khi ghép lại.",14f)
    if(store.get("recoveryRequired")=="true")button(this,"Kiểm tra sau khi đã phục hồi quản lý"){async{synchronized(SyncEngine.guard){DeviceSession.verifyRecovery(applicationContext)}}}
   }
   card("Ghép điện thoại"){
-   val server=input(this,"server","Địa chỉ máy chủ",InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,store.get("server") ?: "")
-   text(this,"Android Emulator trên cùng máy: http://10.0.2.2:5173. Điện thoại thật dùng địa chỉ máy chủ mà ba mẹ cung cấp.",12f,muted)
+   ui.pill(this,"BƯỚC 1 / 2 · KẾT NỐI GIA ĐÌNH")
    val name=input(this,"deviceName","Tên điện thoại",initial=Build.MODEL)
    val code=input(this,"code","Mã ghép do ba mẹ tạo",InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS)
    text(this,"Ba mẹ mở Thiết bị của con → tạo mã ghép. Mã dùng một lần, có hạn 10 phút.",13f,muted)
-   button(this,"Kết nối với gia đình",true){val url=server.text.toString();val pairing=code.text.toString().trim();val deviceName=name.text.toString().trim();async{
+   button(this,"Kết nối với gia đình",true){val url=BuildConfig.BACKEND_URL;val pairing=code.text.toString().trim();val deviceName=name.text.toString().trim();async{
     synchronized(SyncEngine.guard){check(store.token()==null){"Thiết bị đã được ghép."};check(store.get("recoveryRequired")!="true"){"Nhờ ba mẹ xử lý trạng thái quản lý cũ trước khi ghép lại."};check(deviceName.length in 1..100&&pairing.isNotEmpty()){ "Nhập tên điện thoại và mã ghép." }
     val canonical=ChildRules.serverUrl(url,BuildConfig.DEBUG)
     val result=JSONObject(DeviceApi(canonical).request("device/enroll",JSONObject().put("code",pairing).put("name",deviceName).put("platform","Android")))
     store.clear();store.put("server",canonical);store.put("deviceId",result.getString("deviceId"));store.put("deviceName",deviceName);store.put("policy",result.getJSONObject("policy").toString());store.put("sharing","false");store.saveToken(result.getString("token"));drafts.remove("code");tab=3
-    "Đã kết nối! Con chọn các quyền cần dùng rồi bật chia sẻ."
+    runOnUiThread{refreshManagedSession()}
+    "Đã kết nối! Nhờ ba mẹ thiết lập các quyền Android còn thiếu."
    }} }
   }
  }
  private fun home(){
+  ui.hero(content,"HÔM NAY LÀ MỘT NGÀY ĐẸP","Học một chút.\nChơi thật vui.","Giữ cân bằng mỗi ngày, và nhớ dành thời gian cho những điều con thích.","book")
+  card("Nhịp số hôm nay"){
+   val telemetry=Telemetry(this@MainActivity,store);val p=policy();val totals=telemetry.totals(p);val used=totals.keys().asSequence().sumOf{totals.optDouble(it,0.0)}
+   val limit=p.optInt("dailyLimitMinutes",0)
+   val ring=CareRing(this@MainActivity,if(limit>0)(used/limit).toFloat()else 0f,if(telemetry.usageAllowed())"${used.toInt()}′" else "—",if(telemetry.usageAllowed())"đã quan sát hôm nay" else "chưa cấp quyền",green)
+   addView(ring,LinearLayout.LayoutParams(-1,dp(210)))
+   live.add{val nowPolicy=policy();val totalsNow=Telemetry(this@MainActivity,store).totals(nowPolicy);val minutes=totalsNow.keys().asSequence().sumOf{totalsNow.optDouble(it,0.0)};val cap=nowPolicy.optInt("dailyLimitMinutes",0);ring.fraction=if(cap>0)(minutes/cap).toFloat()else 0f;ring.value=if(telemetry.usageAllowed())"${minutes.toInt()}′" else "—";ring.caption=if(telemetry.usageAllowed())"đã quan sát hôm nay" else "chưa cấp quyền";ring.contentDescription="${ring.value}, ${ring.caption}";ring.invalidate()}
+   liveText(this,{"Hạn mức gia đình: ${policy().optInt("dailyLimitMinutes")} phút / ngày"},13f,green)
+   liveText(this,{"Đang chờ gửi: ${Telemetry(this@MainActivity,store).pendingCount()} sự kiện"},12f,muted)
+   text(this,"Chỉ tính thời gian quan sát được sau khi cấp quyền Android. Phút thưởng và quy tắc chi tiết nằm trong mục Quy tắc.",12f,muted)
+   button(this,"Xem quy tắc & xin thêm giờ",true){tab=1;render()}
+  }
   card("Kết nối gia đình"){
    liveText(this,{if(SyncService.running&&store.get("sharing")=="true")"● Đang bật chia sẻ" else "○ Đang dừng chia sẻ"},18f,green)
    text(this,store.get("deviceName") ?: Build.MODEL,14f)
    liveText(this,{"Đồng bộ thành công gần nhất: ${date(store.get("lastSync")?.toLongOrNull() ?: 0)}"})
    liveText(this,{store.get("status") ?: "Chưa đồng bộ."},13f)
    button(this,"Đồng bộ ngay",true){async{SyncEngine(applicationContext).sync()}}
-   if(store.get("sharing")=="true")button(this,"Dừng chia sẻ",always=true){stopSharing();render()} else button(this,"Bật chia sẻ"){requestSharing()}
+   text(this,"Chế độ chia sẻ do ba mẹ quyết định. Con có thể xem trạng thái quyền trong mục Thiết bị.",12f,muted)
   }
-  card("Thời gian hôm nay"){
+  locationCard()
+ }
+ private fun locationCard(){
+  val permissions=AndroidPermissionSnapshot.read(this,store)
+  card("Vị trí từ Android"){
    liveText(this,{
-    val totals=Telemetry(this@MainActivity,store).totals(policy());val total=totals.keys().asSequence().sumOf{totals.optDouble(it,0.0)}
-    if(Telemetry(this@MainActivity,store).usageAllowed())"${"%.1f".format(total)} phút đã quan sát" else "Chưa cấp quyền xem thời gian sử dụng"
-   },24f,green)
-   text(this,"Chỉ thống kê từ lúc con bật chia sẻ và cấp quyền. Khoảng thiếu dữ liệu không có nghĩa là không sử dụng.",13f,muted)
-   liveText(this,{"Dữ liệu chờ gửi: ${Telemetry(this@MainActivity,store).pendingCount()} sự kiện"})
-  }
-  card("Vị trí gần nhất"){
-   liveText(this,{
-    val location=JSONObject(store.get("lastLocation") ?: "{}")
-    if(!location.has("lat"))"Chưa có vị trí từ điện thoại." else "${location.optDouble("lat")}, ${location.optDouble("lng")}\n${date(location.optLong("capturedAt"))} · Sai số ${location.optDouble("accuracy").toInt()} m${if(location.optBoolean("mock"))"\nVị trí mô phỏng từ emulator/thiết bị thử nghiệm" else ""}"
-   })
-   liveText(this,{store.get("locationStatus") ?: "Cấp quyền vị trí và bật chia sẻ để gửi."},13f)
-   button(this,"Lấy và gửi vị trí hiện tại",enabled=store.get("sharing")=="true"){async{ChildActions(applicationContext).shareLocation()}}
+    val location=JSONObject(store.get("lastLocation")?:"{}")
+    if(!location.has("lat"))"Chưa nhận được tọa độ. Cấp quyền và bật Vị trí/GPS để lấy vị trí từ điện thoại."
+    else "${location.optDouble("lat")}, ${location.optDouble("lng")}\n${date(location.optLong("capturedAt"))} · Sai số ±${location.optDouble("accuracy").toInt()} m\nNguồn: ${location.optString("provider","Android")} · ${if(location.optBoolean("mock"))"MÔ PHỎNG / EMULATOR" else "Vị trí thiết bị"}${if(System.currentTimeMillis()-location.optLong("capturedAt")>120000)"\nVị trí đã cũ · cần cập nhật lại" else ""}"
+   },14f)
+   liveText(this,{store.get("locationStatus")?:"Đang chờ vị trí từ Android."},13f,green)
+   if(Build.MODEL.contains("sdk",true)||Build.FINGERPRINT.contains("generic",true))text(this,"Emulator không có GPS vật lý. Tọa độ do emulator cung cấp được ghi rõ là mô phỏng; không phải vị trí thật của máy tính.",12f,muted)
+   button(this,"Lấy và gửi vị trí hiện tại",true,store.get("sharing")=="true"&&permissions.location&&permissions.locationOn){async{ChildActions(applicationContext).shareLocation()}}
+   if(!permissions.location)text(this,"Còn thiếu quyền vị trí Android.",12f,muted)
+   else if(!permissions.locationOn)text(this,"Quyền đã cấp nhưng Vị trí/GPS hệ thống đang tắt.",12f,muted)
+   else if(store.get("sharing")!="true")text(this,"Chờ chính sách chia sẻ của ba mẹ và quyền thông báo được hoàn tất.",12f,muted)
   }
  }
  private fun label(pkg:String):String=try{packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg,0)).toString()}catch(_:PackageManager.NameNotFoundException){pkg}
@@ -221,31 +237,29 @@ class MainActivity:Activity() {
  private fun open(intent:Intent){try{startActivity(intent)}catch(_:ActivityNotFoundException){show("Thiết bị không có ứng dụng hỗ trợ. Mở Cài đặt Android để thực hiện.")}}
  private fun settings(){
   val telemetry=Telemetry(this,store)
-  card("Chia sẻ do con chủ động"){
-   text(this,"Khi bật: gửi thời gian sử dụng và danh sách app nếu có quyền; vị trí và nhật ký cuộc gọi chỉ khi cấp riêng. Không đọc tin nhắn hay ghi âm. Khi dừng: không thu hoặc gửi telemetry; quy tắc đã áp dụng vẫn còn.",14f,muted)
-   if(store.get("sharing")=="true")button(this,"Dừng chia sẻ",always=true){stopSharing();render()} else button(this,"Bật chia sẻ và đồng bộ nền",true){requestSharing()}
-   text(this,"Android có thể dừng dịch vụ khi tiết kiệm pin hoặc khởi động lại. App không tự bật chia sẻ lại.",13f,muted)
+  val permission=AndroidPermissionSnapshot.read(this,store)
+  card("Thiết bị được ba mẹ quản lý"){
+   text(this,"Ba mẹ quyết định quy tắc và bật/tắt chia sẻ từ app quản lý. Điện thoại chỉ gửi dữ liệu theo quyền Android đã cấp; không đọc tin nhắn hay ghi âm. Con không thể tự dừng chia sẻ hoặc gỡ ghép trong app.",14f,muted)
+   liveText(this,{if(store.get("sharing")=="true")"Đang chia sẻ theo chính sách của ba mẹ" else if(!policy().optBoolean("sharingEnabled",true))"Ba mẹ đang tạm dừng chia sẻ dữ liệu. Quản lý vẫn hoạt động." else "Cần hoàn tất quyền thông báo Android để chia sẻ."},13f,green)
+   text(this,"Nếu Android dừng ứng dụng hoặc máy mất mạng, ba mẹ sẽ thấy thời điểm đồng bộ cuối cùng. Mở app sẽ kết nối lại kênh quản lý.",13f,muted)
   }
   card("Quyền trên điện thoại"){
-   text(this,"Thời gian sử dụng: ${if(telemetry.usageAllowed())"Đã cấp" else "Chưa cấp"}",14f)
-   button(this,"Thiết lập quyền thời gian sử dụng"){open(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))}
-   val fine=telemetry.permission(Manifest.permission.ACCESS_FINE_LOCATION);val coarse=telemetry.permission(Manifest.permission.ACCESS_COARSE_LOCATION)
-   text(this,"Vị trí: ${if(fine)"Chính xác" else if(coarse)"Gần đúng" else "Chưa cấp"}",14f)
-   button(this,"Cấp quyền vị trí"){requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION),31)}
-   button(this,"Mở cài đặt GPS"){open(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))}
-   text(this,"Nhật ký cuộc gọi: ${if(telemetry.permission(Manifest.permission.READ_CALL_LOG))"Đã cấp" else "Chưa cấp"}",14f)
-   button(this,"Cho phép chia sẻ nhật ký gọi"){AlertDialog.Builder(this@MainActivity).setTitle("Chia sẻ nhật ký gọi?").setMessage("Chỉ gửi số, chiều, thời gian và thời lượng khi con bật chia sẻ. Không ghi âm. Một số thiết bị không cho quyền này.").setNegativeButton("Hủy",null).setPositiveButton("Cấp quyền"){_,_->requestPermissions(arrayOf(Manifest.permission.READ_CALL_LOG),32)}.show()}
-   button(this,"Mở quyền ứng dụng / thu hồi quyền"){open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:$packageName")))}
+   ui.pill(this,"Trạng thái được kiểm tra trực tiếp từ Android")
+   permissionStep(this,"Thông báo quản lý",if(permission.notifications)"Đã cho phép thông báo trạng thái quản lý." else "Chưa cấp · cần để hiển thị hoạt động chia sẻ.",permission.notifications,"Đã cấp quyền thông báo","Cho phép thông báo"){requestAndroidPermission(33,arrayOf(Manifest.permission.POST_NOTIFICATIONS))}
+   permissionStep(this,"Thời gian sử dụng",if(permission.usage)"Đã cấp Usage Access · có thể tính thời gian và hạn mức." else "Chưa cấp · mở Cài đặt và bật quyền cho Family Care · Con.",permission.usage,"Đã cấp quyền thời gian sử dụng","Thiết lập quyền thời gian sử dụng"){open(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS,Uri.parse("package:$packageName")))}
+   permissionStep(this,"Vị trí Android",if(permission.fine)"Đã cấp · vị trí chính xác" else if(permission.coarse)"Đã cấp · chỉ vị trí gần đúng" else "Chưa cấp · chưa thể lấy tọa độ.",permission.location,if(permission.fine)"Đã cấp vị trí chính xác" else "Đã cấp vị trí gần đúng","Cấp quyền vị trí"){requestAndroidPermission(31,arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION))}
+   if(permission.coarse&&!permission.fine)button(this,"Nâng lên vị trí chính xác"){requestAndroidPermission(31,arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION))}
+   permissionStep(this,"Vị trí/GPS hệ thống",if(permission.locationOn)"Đang bật · vẫn cần Android trả về tọa độ mới." else "Đang tắt · cấp quyền chưa đồng nghĩa với bật GPS.",permission.locationOn,"GPS đã bật","Bật Vị trí/GPS"){open(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))}
+   permissionStep(this,"Nhật ký cuộc gọi",if(permission.calls)"Đã cấp · chỉ chia sẻ metadata theo chính sách ba mẹ." else "Chưa cấp · một số thiết bị có thể không cho phép quyền này.",permission.calls,"Đã cấp quyền nhật ký gọi","Cho phép nhật ký gọi"){AlertDialog.Builder(this@MainActivity).setTitle("Chia sẻ nhật ký gọi?").setMessage("Chỉ gửi số, chiều, thời gian và thời lượng theo chính sách của ba mẹ. Không ghi âm.").setNegativeButton("Quay lại",null).setPositiveButton("Cấp quyền"){_,_->requestAndroidPermission(32,arrayOf(Manifest.permission.READ_CALL_LOG))}.show()}
   }
+  locationCard()
   card("Quản lý thiết bị"){
    val enforcer=PolicyEnforcer(this@MainActivity,store);val protection=RemovalProtection(this@MainActivity,store)
    text(this,if(enforcer.supported())"Thiết bị/profile đã được quản lý: có thể thực thi hạn mức và lịch trong phạm vi Android cho phép." else "Máy cài thông thường chưa có quyền chặn app. Chỉ người quản trị mới thiết lập Device Owner/Profile Owner; app không tự thiết lập hoặc reset máy.",14f,muted)
-   val manager=getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager
-   text(this,"Quyền khóa màn hình: ${if(manager.isAdminActive(ComponentName(this@MainActivity,CareAdminReceiver::class.java)))"Đã cấp" else "Chưa cấp"}",14f)
-   button(this,"Cho phép ba mẹ gửi lệnh khóa"){open(Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN,ComponentName(this@MainActivity,CareAdminReceiver::class.java)).putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION,"Cho phép ba mẹ gửi lệnh khóa màn hình; không thay đổi mã mở khóa."))}
+   permissionStep(this,"Quyền khóa màn hình",if(permission.admin)"Đã cấp quyền Device Admin" else "Chưa cấp · ba mẹ chưa thể gửi lệnh khóa.",permission.admin,"Đã cấp quyền khóa màn hình","Cho phép ba mẹ gửi lệnh khóa"){open(Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN,ComponentName(this@MainActivity,CareAdminReceiver::class.java)).putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION,"Cho phép ba mẹ gửi lệnh khóa màn hình; không thay đổi mã mở khóa."))}
    text(this,"Bảo vệ chống gỡ: ${mapOf("enabled" to "Đã bật", "disabled" to "Chưa bật", "unsupported" to "Cần quyền quản lý thiết bị", "unknown" to "Chưa xác nhận")[protection.state()]}",14f)
    if(!store.get("releaseRecovery").isNullOrEmpty())text(this,"Có phê duyệt gỡ cũ đã hết hạn hoặc chưa xác nhận. Nhờ ba mẹ kiểm tra trạng thái quản lý trước khi duyệt lại.",14f)
-   button(this,"Bật bảo vệ chống gỡ",enabled=protection.supported()){AlertDialog.Builder(this@MainActivity).setTitle("Bật bảo vệ chống gỡ?").setMessage("Sau khi bật, cần ba mẹ phê duyệt yêu cầu gỡ. Chia sẻ dữ liệu vẫn có thể dừng riêng.").setNegativeButton("Hủy",null).setPositiveButton("Bật"){_,_->async{synchronized(SyncEngine.guard){RemovalProtection(applicationContext,store).enable();SyncEngine(applicationContext).sync();"Android đã xác nhận bật bảo vệ chống gỡ."}}}.show()}
+   text(this,"Bảo vệ chống gỡ cần ba mẹ hoặc quản trị viên thiết lập trên máy được quản trị.",13f,muted)
    val reason=input(this,"removalReason","Lý do muốn gỡ ứng dụng")
    button(this,"Xin ba mẹ cho phép gỡ"){val value=reason.text.toString();async{ChildActions(applicationContext).removalRequest(value)}}
    text(this,"Ba mẹ duyệt trong Thiết bị của con. Khi đồng bộ nhận phê duyệt, app xin Android giải phóng quản lý của chính app; một số profile cần quản trị viên xử lý.",13f,muted)
@@ -255,41 +269,36 @@ class MainActivity:Activity() {
   card("Kết nối và dữ liệu"){
    text(this,"Máy chủ: ${store.get("server") ?: "Chưa ghép"}",13f,muted)
    liveText(this,{Telemetry(this@MainActivity,store).coverage()},13f)
-   button(this,"Gỡ ghép và xóa dữ liệu trên máy"){AlertDialog.Builder(this@MainActivity).setTitle("Gỡ kết nối với gia đình?").setMessage("Dừng chia sẻ, bỏ hạn chế do app đã đặt và xóa dữ liệu trên máy. Dữ liệu đã gửi được ba mẹ quản lý trên web. Khi đã bật bảo vệ chống gỡ, cần dùng yêu cầu phê duyệt ở trên.").setNegativeButton("Giữ kết nối",null).setPositiveButton("Gỡ ghép"){_,_->async{unpair()}}.show()}
+   text(this,"Việc thu hồi kết nối do ba mẹ thực hiện trong app quản lý. Con có thể gửi yêu cầu xin gỡ ở trên.",13f,muted)
   }
  }
- private fun requestSharing(){
-  if(SyncService.running){show("Chia sẻ đang chạy. Dừng trước khi bật lại để cập nhật quyền.");return}
-  if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){notificationGeneration=ChildWork.sharingGeneration.get();requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),33);return}
-  startSharing()
+ private fun refreshManagedSession(){
+  if(!resumed||!paired())return
+  try{
+   if(SyncService.running)startService(Intent(this,SyncService::class.java).setAction(SyncService.REFRESH_PERMISSIONS))
+   else startForegroundService(Intent(this,SyncService::class.java))
+  }catch(e:Exception){notice="Chưa kết nối lại được dịch vụ quản lý. ${e.message ?: "Mở lại ứng dụng."}"}
  }
- private fun startSharing(){
-  check(paired()){ "Hãy ghép thiết bị trước." };check(store.get("pendingRelease").isNullOrEmpty()){ "Đang chờ xác nhận giải phóng quản lý. Bấm cập nhật phản hồi gỡ." }
-  val generation=ChildWork.sharingGeneration.get()
-  async{synchronized(SyncEngine.guard){
-   check(ChildWork.sharingGeneration.get()==generation){"Đã hủy bật chia sẻ."}
-   Telemetry(applicationContext,store).resetCollection()
-   check(ChildWork.sharingGeneration.get()==generation){"Đã hủy bật chia sẻ."}
-   runOnUiThread{
-    if(!isDestroyed&&!isFinishing&&hasWindowFocus()&&ChildWork.sharingGeneration.get()==generation){
-     try{store.put("sharing","true");startForegroundService(Intent(this,SyncService::class.java))}catch(e:Exception){store.put("sharing","false");show(e.message ?: "Chưa bật được chia sẻ.")}
-    }
-   }
-   "Đã chuẩn bị chia sẻ. Nếu chưa thấy thông báo thường trực, hãy bấm bật lại khi app đang mở."
-  }}
+ private fun permissionStep(parent:LinearLayout,title:String,detail:String,granted:Boolean,completed:String,request:String,action:()->Unit){
+  ui.item(parent,if(granted)"check" else "lock",title,detail,if(granted)green else muted)
+  button(parent,if(granted)completed else request,!granted,!granted,action=action).apply{
+   if(granted){background=ui.shape(CareUi.LINE,12);setTextColor(muted);alpha=1f;contentDescription="$title · Đã cấp"}
+  }
+  ui.space(parent,8)
  }
- private fun stopSharing(){ChildWork.sharingGeneration.incrementAndGet();store.put("sharing","false");stopService(Intent(this,SyncService::class.java));notice="Đã dừng chia sẻ. Quy tắc đã áp dụng vẫn có hiệu lực. Bấm Đồng bộ ngay để cập nhật trạng thái với ba mẹ."}
- private fun unpair():String=synchronized(SyncEngine.guard){
-  check(!RemovalProtection(this,store).supported()&&store.get("pendingRelease").isNullOrEmpty()){ "Thiết bị đang được quản lý. Bật bảo vệ chống gỡ và xin ba mẹ duyệt gỡ, hoặc nhờ quản trị viên giải phóng trước khi xóa kết nối." }
-  store.put("sharing","false");stopService(Intent(this,SyncService::class.java))
-  PolicyEnforcer(this,store).clear()
-  val confirmed=try{DeviceApi(store.get("server") ?: error("Chưa ghép"),store.token()).request("device/unpair",JSONObject());true}catch(_:DeviceRevokedException){true}catch(_:java.io.IOException){false}
-  store.clear();drafts.clear();tab=0
-  "Đã gỡ ghép và xóa dữ liệu trên máy. "+if(confirmed)"Máy chủ đã thu hồi kết nối." else "Chưa xác nhận máy chủ thu hồi; nhờ ba mẹ thu hồi trên web."
+ private fun requestAndroidPermission(code:Int,permissions:Array<String>){
+  val missing=permissions.filter{checkSelfPermission(it)!=PackageManager.PERMISSION_GRANTED}
+  if(missing.isEmpty()){render();return}
+  val key="askedPermission:$code"
+  if(store.get(key)=="true"&&missing.none{shouldShowRequestPermissionRationale(it)}){
+   show("Android không hiện hộp thoại nữa. Mở Quyền trong Cài đặt ứng dụng để cho phép.")
+   open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:$packageName")))
+  }else{store.put(key,"true");requestPermissions(permissions,code)}
  }
  override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){
   super.onRequestPermissionsResult(requestCode,permissions,grantResults)
-  if(requestCode==33){if(grantResults.isNotEmpty()&&grantResults[0]==PackageManager.PERMISSION_GRANTED&&ChildWork.sharingGeneration.get()==notificationGeneration)try{startSharing()}catch(e:Exception){show(e.message ?: "Chưa bật được chia sẻ.")}else show("Chưa bật chia sẻ. Cho phép thông báo rồi bấm bật chia sẻ khi sẵn sàng.")}
-  else{if(SyncService.running)stopSharing();notice="Quyền đã được cập nhật. Con có thể bật lại chia sẻ; nếu Android không hỏi nữa, mở quyền ứng dụng trong Cài đặt.";render()}
+  refreshManagedSession()
+  notice="Đã cập nhật quyền Android. Chế độ chia sẻ vẫn theo chính sách của ba mẹ."
+  render()
  }
 }

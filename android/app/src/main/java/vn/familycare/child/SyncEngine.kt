@@ -59,6 +59,9 @@ class SyncEngine(private val context:Context) {
    val previous=JSONObject(store.get("policy") ?: "{}")
    check(policy.optInt("version")>=previous.optInt("version")){ "Máy chủ trả quy tắc cũ. Hãy thử lại." }
    store.put("policy",policy.toString())
+   // Quota accounting stays local even while the parent pauses uploads.
+   telemetry.collect(policy,localManagement=true)
+   SharingControl.apply(context,store,policy)
    var telemetryError:String?=null
    if(telemetry.sharing()) {
     try {telemetry.flush(api)}catch(e:DeviceRevokedException){throw e}catch(e:Exception){telemetryError=e.message}
@@ -115,6 +118,7 @@ class SyncEngine(private val context:Context) {
     journal.put(id,JSONObject().put("status","executing").put("expiresAt",command.getLong("expiresAt")));store.put("commandResults",journal.toString())
     try{when(command.getString("type")){
      "LOCK_SCREEN"->enforcer.lock()
+     "ENABLE_UNINSTALL_PROTECTION"->protection.enable()
      "REFRESH_LOCATION"->{val eventId=location.capture();telemetry.flush(api);check(telemetry.delivery(eventId)=="accepted"){"LOCATION_DELIVERY_NOT_CONFIRMED"}}
      "APPLY_POLICY","UPDATE_POLICY","SYNC_POLICY"->enforcer.apply(policy)
      else->error("COMMAND_UNSUPPORTED")

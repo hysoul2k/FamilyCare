@@ -27,6 +27,7 @@ class Telemetry(private val context: Context, private val store: SecureStore) {
   if(minutes.isFinite() && minutes>0)s.put("droppedUsageMinutes",s.optDouble("droppedUsageMinutes",0.0)+minutes)
  }
  fun resetCollection()=synchronized(guard){val s=state();val now=System.currentTimeMillis();s.put("usageCursor",now).put("callCursor",now).put("active","");store.put("telemetry",s.toString())}
+ fun resumeUploads()=synchronized(guard){val s=state();s.put("callCursor",System.currentTimeMillis());store.put("telemetry",s.toString())}
  private fun state()=JSONObject(store.get("telemetry") ?: "{}")
  fun pendingCount():Int=synchronized(guard){state().optJSONArray("queue")?.length() ?: 0}
  private fun queue(s:JSONObject):JSONArray=s.optJSONArray("queue") ?: JSONArray().also { s.put("queue",it) }
@@ -35,15 +36,16 @@ class Telemetry(private val context: Context, private val store: SecureStore) {
   if(kind=="location")event.put("requiresFine",permission(Manifest.permission.ACCESS_FINE_LOCATION))
   val q=queue(s);if(!TelemetryRules.hasRoom(q.length())){dropped(s,"OUTBOX_FULL",event);receipt(s,id,"dropped");return id};q.put(event);return id
  }
- fun location(lat:Double,lng:Double,accuracy:Float,time:Long):String? = synchronized(guard) {
+ fun location(lat:Double,lng:Double,accuracy:Float,time:Long,mock:Boolean=false,provider:String="unknown"):String? = synchronized(guard) {
   if(!sharing())return@synchronized null
-  val s=state();val id=append(s,"location",time,JSONObject().put("lat",lat).put("lng",lng).put("accuracy",accuracy));store.put("telemetry",s.toString());id
+  val s=state();val id=append(s,"location",time,JSONObject().put("lat",lat).put("lng",lng).put("accuracy",accuracy).put("mock",mock).put("provider",provider.take(80)));store.put("telemetry",s.toString());id
  }
  private fun receipt(s:JSONObject,id:String,status:String){val receipts=s.optJSONObject("receipts") ?: JSONObject().also{s.put("receipts",it)};receipts.put(id,status);while(receipts.length()>200)receipts.remove(receipts.keys().next())}
  fun delivery(id:String):String=synchronized(guard){state().optJSONObject("receipts")?.optString(id)?.takeIf{it.isNotEmpty()} ?: "queued"}
  private fun uploadAllowed(event:JSONObject)=ChildRules.mayUpload(event.optString("kind"),usageAllowed(),permission(Manifest.permission.READ_CALL_LOG),permission(Manifest.permission.ACCESS_FINE_LOCATION),permission(Manifest.permission.ACCESS_COARSE_LOCATION),event.optBoolean("requiresFine",true))
- fun collect(policy:JSONObject) = synchronized(guard) {
-  if(!sharing())return@synchronized
+ fun collect(policy:JSONObject,localManagement:Boolean=false) = synchronized(guard) {
+  if(!sharing()&&!localManagement)return@synchronized
+  val upload=sharing()&&policy.optBoolean("sharingEnabled",true)
   val s=state();val now=System.currentTimeMillis(); val zone=try { ZoneId.of(policy.optString("timezone","Asia/Ho_Chi_Minh")) } catch(_:Exception){ZoneId.of("Asia/Ho_Chi_Minh")}
   if(usageAllowed()) {
    var cursor=s.optLong("usageCursor",now);if(cursor>now) cursor=now
@@ -57,7 +59,7 @@ class Telemetry(private val context: Context, private val store: SecureStore) {
       val payload=JSONObject().put("packageId",active).put("minutes",minutes)
       if(local.hour>=22 || local.hour<7) payload.put("nightMinutes",minutes)
       val eventId=java.security.MessageDigest.getInstance("SHA-256").digest("usage:$active:$start:$end".toByteArray()).joinToString(""){"%02x".format(it)}
-      append(s,"usage",end-1,payload,eventId)
+      if(upload&&sharing())append(s,"usage",end-1,payload,eventId)
       val ledger=s.optJSONObject("ledger") ?: JSONObject().also{s.put("ledger",it)}
       val day=local.toLocalDate().toString();val totals=ledger.optJSONObject(day) ?: JSONObject().also{ledger.put(day,it)}
       totals.put(active,PolicyRules.addMinutes(totals.optDouble(active),minutes));start=end
@@ -76,7 +78,7 @@ class Telemetry(private val context: Context, private val store: SecureStore) {
    }
    record(now);s.put("active",active).put("usageCursor",now)
   } else { s.put("active","").put("usageCursor",now) }
-  if(permission(Manifest.permission.READ_CALL_LOG)) {
+  if(upload&&sharing()&&permission(Manifest.permission.READ_CALL_LOG)) {
    val since=s.optLong("callCursor",now);var last=since
    context.contentResolver.query(CallLog.Calls.CONTENT_URI,arrayOf(CallLog.Calls._ID,CallLog.Calls.NUMBER,CallLog.Calls.TYPE,CallLog.Calls.DURATION,CallLog.Calls.DATE),"${CallLog.Calls.DATE} > ?",arrayOf(since.toString()),"${CallLog.Calls.DATE} ASC")?.use { c ->
     while(c.moveToNext()) {

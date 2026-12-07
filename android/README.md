@@ -1,5 +1,11 @@
 # Family Care Android
 
+## Bản native mới — 06/12/2026
+
+Cả hai APK dùng giao diện native đóng gói sẵn: quản lý `2.0.0-dev`, trẻ `0.3.0-dev` (versionCode 4). App quản lý không còn WebView. App trẻ có bốn mục Hôm nay, Quy tắc, Gia đình, Thiết bị. Cả hai tự dùng backend cấu hình trong build; người dùng không nhập URL. Xem [bàn giao và cách chạy mới](../docs/native-apk-delivery.md). Chạy `npm run dev:android` từ thư mục `family-care` cho emulator.
+
+Các mục dưới ghi lại kiến trúc/kiểm thử cũ; phần yêu cầu nhập URL và WebView đã được thay thế trong bản native mới. Quy tắc OS, quyền riêng lẻ, chia sẻ minh bạch và hợp đồng gỡ app vẫn được giữ.
+
 ## Bản app trẻ 0.2.0 — 23/11/2026
 
 Tải APK trẻ tại `/install` hoặc `/downloads/family-care-child-debug.apk` (Android 8+). Giao diện native bốn mục: Trang chủ, Quy tắc, Trợ giúp, Cài đặt. Bản này có ghép mã, cấp quyền, bật/dừng chia sẻ, vị trí có thời gian/sai số và nhãn mô phỏng trên emulator, usage theo app, xem lịch/hạn mức, xin 5/15/30 phút và lịch sử, SOS, quay số ba mẹ, xin gỡ và xử lý lệnh quản lý theo khả năng OS. Không cần tài khoản ba mẹ trong app trẻ.

@@ -40,8 +40,8 @@ internal fun runLiveSuite(instrumentation:Instrumentation,args:Bundle) {with(ins
    SyncEngine(targetContext).sync()
    val totals=Telemetry(targetContext,store).totals(JSONObject(store.get("policy")!!))
    verify(totals.optDouble("com.android.settings",0.0)>0,"actual Settings usage collected from emulator OS")
-   store.put("sharing","false");runOnMainSync{targetContext.stopService(Intent(targetContext,SyncService::class.java))};Thread.sleep(400)
-   SyncEngine(targetContext).sync();verify(!SyncService.running&&store.get("sharing")=="false","stopped-sharing policy sync remains available")
+   store.put("sharing","false")
+   SyncEngine(targetContext).sync();verify(SyncService.running&&store.get("sharing")=="true","parent policy restores sharing; device cannot override it locally")
    watchdog.interrupt();finish(Activity.RESULT_OK,Bundle().apply{putString("stream","Live child integration: $count assertions passed\n")})
   }catch(e:Throwable){watchdog.interrupt();store.put("sharing","false");targetContext.stopService(Intent(targetContext,SyncService::class.java));finish(Activity.RESULT_CANCELED,Bundle().apply{putString("stream",e.stackTraceToString())})}
  }.start()}

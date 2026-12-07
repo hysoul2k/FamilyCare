@@ -41,8 +41,12 @@ class ChildActions(private val context:Context) {
   "Máy chủ đã nhận SOS. Ba mẹ cần mở ứng dụng để xem; chưa xác nhận ba mẹ đã đọc. Nếu cần ngay, hãy gọi điện."
  }
  fun shareLocation():String = synchronized(SyncEngine.guard) {
-  val telemetry=Telemetry(context,store);check(telemetry.sharing()){ "Hãy bật chia sẻ trước khi gửi vị trí." }
-  val eventId=LocationCollector(context,store).capture();telemetry.flush(api())
-  when(telemetry.delivery(eventId)){"accepted"->"Máy chủ đã nhận vị trí.";"dropped"->"Vị trí chưa được máy chủ chấp nhận. Kiểm tra trạng thái đồng bộ.";else->"Đã lấy vị trí; đang chờ gửi. Xem trạng thái đồng bộ."}
+  val telemetry=Telemetry(context,store);check(telemetry.sharing()){ "Chia sẻ chưa được bật theo chính sách của ba mẹ hoặc còn thiếu quyền thông báo." }
+  store.put("locationStatus","Đang lấy vị trí hiện tại từ Android…")
+  try{
+   val eventId=LocationCollector(context,store).capture();telemetry.flush(api())
+   val result=when(telemetry.delivery(eventId)){"accepted"->"Máy chủ đã nhận vị trí.";"dropped"->"Vị trí chưa được máy chủ chấp nhận. Kiểm tra trạng thái đồng bộ.";else->"Đã lấy vị trí; đang chờ gửi. Xem trạng thái đồng bộ."}
+   store.put("locationStatus",result);result
+  }catch(e:Exception){store.put("locationStatus",e.message?:"Chưa lấy hoặc gửi được vị trí. Kiểm tra GPS và kết nối mạng.");throw e}
  }
 }

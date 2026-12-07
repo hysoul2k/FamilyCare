@@ -1,6 +1,8 @@
 # Family Care — dữ liệu thật
 
-Phạm vi phát triển hiện tại là **app quản lý web + APK Android + iPhone web app thêm vào màn hình chính**, cùng backend và AI/báo cáo. App trẻ giữ để bạn cùng nhóm tiếp tục. Xem [các bản quản lý](docs/manager-platforms.md) và [hợp đồng xin gỡ app trẻ](docs/removal-contract.md). Mở `/install` để xem cách cài quản lý trên điện thoại.
+Ưu tiên hiện tại: **hai APK Android native cho người quản lý và trẻ em**. Giao diện nằm trong APK; không cần nhập địa chỉ website khi mở app. Xem [bàn giao native APK ngày 06/12/2026](docs/native-apk-delivery.md). Chạy `npm run dev:android` để bật backend SQLite local cho emulator; dữ liệu được lưu riêng tại `.sites-runtime/android-local/`, không ghi đè cấu hình Supabase hoặc chuyển dữ liệu cloud. Hai APK debug đã cấu hình kết nối emulator với máy phát triển.
+
+Các phần web/PWA và hướng dẫn Supabase dưới đây vẫn được giữ cho môi trường cũ; backend native local là lựa chọn phát triển riêng. Xem [hợp đồng xin gỡ app trẻ](docs/removal-contract.md) để biết giới hạn quản lý Android.
 
 ## Database online dùng chung: Supabase
 
